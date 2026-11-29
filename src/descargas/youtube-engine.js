@@ -9,6 +9,7 @@ import http from "http";
 import https from "https";
 import { Transform } from "stream";
 import { pipeline } from "stream/promises";
+import { instalarHerramientasEnSegundoPlano } from "../../motores/entorno.js";
 import { descargarBuffer, asegurarVideoCompatibleWhatsApp, asegurarAudioCompatibleWhatsApp, combinarVideoAudioWhatsApp, unirVideoAudioSinReconvertir, descargarATemporal as descargarATemporalSimple, reintentar, errorAmigable, AGENTES, LIMITE_VIDEO_WHATSAPP_MB } from "./core.js";
 
 // Hasta MIN_NORMAL minutos el video se maneja como siempre (video normal, o documento si pesa mucho).
@@ -722,6 +723,7 @@ async function hayYtdlp() {
       if (ytdlpDisponible === null) console.log('[youtube] yt-dlp no está instalado; se usa el motor interno (para instalarlo: pip install -U "yt-dlp[default]")');
       ytdlpDisponible = false;
       ytdlpRevisadoEn = Date.now();
+      instalarHerramientasEnSegundoPlano(); // no hace nada en Termux, ni si ya se intentó hace poco
     }
     return false;
   }
