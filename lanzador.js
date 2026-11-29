@@ -1,11 +1,16 @@
 // Lanzador del bot: arranca index.js y lo vuelve a encender cuando .update pide reiniciar.
 // Se usa con: npm start (Termux, VPS, Railway, Render, Pterodactyl, Docker, etc.)
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
 import { limiteMemoriaMb } from "./motores/entorno.js";
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
+// ./bin guarda yt-dlp y ffmpeg del proyecto (los instala scripts/instalar-herramientas.mjs). Va primero en el PATH del bot.
+const BIN = path.join(RAIZ, "bin");
+const SEP = process.platform === "win32" ? ";" : ":";
+const llavePath = Object.keys(process.env).find((k) => k.toLowerCase() === "path") || "PATH";
+const ENTORNO = { ...process.env, [llavePath]: BIN + SEP + (process.env[llavePath] || ""), MAXI_SUPERVISADO: "1" };
 const CODIGO_REINICIO = 42;
 // Tope de RAM de Node (MB). Con tope, el recolector de basura limpia antes y el sistema no mata el proceso.
 // Si el hosting limita la memoria del contenedor, se usa el 75% de ese límite. Se puede fijar con MAXI_RAM_MB.
@@ -14,11 +19,20 @@ const RAM_MB = Number(process.env.MAXI_RAM_MB) || (LIMITE_HOST ? Math.max(128, M
 let hijo = null;
 let saliendo = false;
 
+// Si faltan yt-dlp o ffmpeg, se instalan en segundo plano (el bot arranca igual y no espera).
+const falta = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore", env: ENTORNO }).status !== 0;
+if (process.env.SIN_AUTOINSTALAR !== "1" && (falta("yt-dlp", ["--version"]) || falta("ffmpeg", ["-version"]))) {
+  console.log("[setup] Falta yt-dlp o ffmpeg: instalando en segundo plano…");
+  try {
+    spawn(process.execPath, [path.join(RAIZ, "scripts", "instalar-herramientas.mjs")], { stdio: "inherit", env: ENTORNO }).on("error", () => {});
+  } catch (e) { console.log("[setup] No se pudo lanzar la instalación:", e.message); }
+}
+
 const lanzar = () => {
   hijo = spawn(process.execPath, [`--max-old-space-size=${RAM_MB}`, "index.js"], {
     cwd: RAIZ,
     stdio: "inherit",
-    env: { ...process.env, MAXI_SUPERVISADO: "1" }
+    env: ENTORNO
   });
   hijo.on("exit", (codigo, senal) => {
     if (!saliendo && codigo === CODIGO_REINICIO) {
