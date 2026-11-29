@@ -2,8 +2,10 @@
 // Se usa con: npm start (Termux, VPS, Railway, Render, Pterodactyl, Docker, etc.)
 import { spawn, spawnSync } from "child_process";
 import path from "path";
+import fs from "fs";
+import os from "os";
 import { fileURLToPath } from "url";
-import { limiteMemoriaMb } from "./motores/entorno.js";
+import { limiteMemoriaMb, esTermux } from "./motores/entorno.js";
 import { iniciarAutoPing } from "./motores/autoping.js";
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
@@ -12,6 +14,35 @@ const BIN = path.join(RAIZ, "bin");
 const SEP = process.platform === "win32" ? ";" : ":";
 const llavePath = Object.keys(process.env).find((k) => k.toLowerCase() === "path") || "PATH";
 const ENTORNO = { ...process.env, [llavePath]: BIN + SEP + (process.env[llavePath] || ""), MAXI_SUPERVISADO: "1" };
+
+// Cookies para yt-dlp (YouTube pide "confirma que no eres un robot" a las IP de servidores como Render). Dos formas:
+//  - YTDLP_COOKIES     = ruta de un cookies.txt (en Render: Secret File, queda en /etc/secrets/cookies.txt)
+//  - YTDLP_COOKIES_TXT = el CONTENIDO del cookies.txt pegado en una variable de entorno
+// yt-dlp reescribe ese archivo al terminar y las carpetas de secretos son de solo lectura, así que el bot usa una copia en la carpeta temporal.
+try {
+  const copia = path.join(os.tmpdir(), `maxi-cookies-${typeof process.getuid === "function" ? process.getuid() : "x"}.txt`);   // un nombre por usuario: no choca con archivos de otro
+  let listo = false;
+  const ruta = process.env.YTDLP_COOKIES;
+  if (ruta && fs.existsSync(ruta)) {
+    let escribible = true;
+    try { fs.accessSync(ruta, fs.constants.W_OK); } catch { escribible = false; }
+    // Escribible = configuración de siempre (Termux, PC, VPS): no se toca. Solo lectura (Secret File): copia temporal.
+    if (!escribible) {
+      fs.copyFileSync(ruta, copia);
+      fs.chmodSync(copia, 0o600);
+      listo = true;
+    }
+  } else if (process.env.YTDLP_COOKIES_TXT && process.env.YTDLP_COOKIES_TXT.trim()) {
+    fs.writeFileSync(copia, process.env.YTDLP_COOKIES_TXT.trim() + "\n", { mode: 0o600 });
+    listo = true;
+  }
+  if (listo) {
+    ENTORNO.YTDLP_COOKIES = copia;
+    console.log("[cookies] yt-dlp usará las cookies configuradas (copia temporal lista).");
+  }
+} catch (e) {
+  console.log("[cookies] No se pudieron preparar las cookies:", e.message);
+}
 const CODIGO_REINICIO = 42;
 // Tope de RAM de Node (MB). Con tope, el recolector de basura limpia antes y el sistema no mata el proceso.
 // Si el hosting limita la memoria del contenedor, se usa el 75% de ese límite. Se puede fijar con MAXI_RAM_MB.
@@ -22,7 +53,7 @@ let saliendo = false;
 
 // Si faltan yt-dlp o ffmpeg, se instalan en segundo plano (el bot arranca igual y no espera).
 const falta = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore", env: ENTORNO }).status !== 0;
-if (process.env.SIN_AUTOINSTALAR !== "1" && (falta("yt-dlp", ["--version"]) || falta("ffmpeg", ["-version"]))) {
+if (!esTermux && process.env.SIN_AUTOINSTALAR !== "1" && (falta("yt-dlp", ["--version"]) || falta("ffmpeg", ["-version"]))) {
   console.log("[setup] Falta yt-dlp o ffmpeg: instalando en segundo plano…");
   try {
     spawn(process.execPath, [path.join(RAIZ, "scripts", "instalar-herramientas.mjs")], { stdio: "inherit", env: ENTORNO }).on("error", () => {});
