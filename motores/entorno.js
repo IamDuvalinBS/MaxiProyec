@@ -29,18 +29,39 @@ try {
 
 // Instala yt-dlp y ffmpeg en segundo plano (mismo script que usa el lanzador al arrancar). Solo se llama cuando yt-dlp falta de verdad.
 // No corre en Termux (ahí se instalan con pkg), se puede apagar con SIN_AUTOINSTALAR=1 y no se repite antes de 30 minutos.
+// Lo que el script imprime sigue saliendo en la consola igual que antes; además se guarda un resumen corto para poder mostrarlo en el chat.
 let ultimoIntentoInstalacion = 0;
+let instalandoAhora = false;
+let resumenInstalacion = "";
+export const estadoInstalacionHerramientas = () => ({ instalando: instalandoAhora, resultado: resumenInstalacion });
+
 export function instalarHerramientasEnSegundoPlano() {
   if (esTermux || process.env.SIN_AUTOINSTALAR === "1") return false;
-  if (Date.now() - ultimoIntentoInstalacion < 30 * 60 * 1000) return false;
+  if (instalandoAhora || Date.now() - ultimoIntentoInstalacion < 30 * 60 * 1000) return false;
   const script = path.join(RAIZ, "scripts", "instalar-herramientas.mjs");
   if (!fs.existsSync(script)) return false;
   ultimoIntentoInstalacion = Date.now();
+  instalandoAhora = true;
+  resumenInstalacion = "";
   try {
     console.log("[setup] Falta yt-dlp: instalando en segundo plano…");
-    spawn(process.execPath, [script], { stdio: "inherit", env: process.env }).on("error", () => {});
+    const lineas = [];
+    const hijo = spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    const recoger = (flujo, salida) => flujo.on("data", (d) => {
+      salida.write(d);
+      for (const l of String(d).split("\n")) if (l.includes("[setup]")) lineas.push(l.replace(/^.*\[setup\]\s*/, "").trim());
+    });
+    recoger(hijo.stdout, process.stdout);
+    recoger(hijo.stderr, process.stderr);
+    const terminar = (extra) => {
+      instalandoAhora = false;
+      resumenInstalacion = [...lineas.slice(-3), extra].filter(Boolean).join(" | ").slice(0, 240);
+    };
+    hijo.on("error", (e) => terminar(`no se pudo lanzar el instalador (${e.message})`));
+    hijo.on("exit", (codigo) => terminar(codigo ? `el instalador terminó con código ${codigo}` : ""));
     return true;
-  } catch {
+  } catch (e) {
+    instalandoAhora = false;
     return false;
   }
 }
