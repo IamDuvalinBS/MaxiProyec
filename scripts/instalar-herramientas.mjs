@@ -76,8 +76,19 @@ async function instalarYtdlpLocal() {
 }
 
 function instalarFfmpegLocal() {
+  const req = createRequire(import.meta.url);
   let ruta = null;
-  try { ruta = createRequire(import.meta.url)("ffmpeg-static"); } catch {}
+  try { ruta = req("ffmpeg-static"); } catch {}
+  if (ruta && !fs.existsSync(ruta)) {
+    // Los npm nuevos NO ejecutan los scripts de instalación de los paquetes (el aviso "allowScripts"), así que el
+    // binario de ffmpeg-static no se descarga. Se ejecuta su install.js a mano.
+    let carpeta = path.join(RAIZ, "node_modules", "ffmpeg-static");
+    try { carpeta = path.dirname(req.resolve("ffmpeg-static/package.json")); } catch {}
+    try {
+      console.log("[setup] Descargando el binario de ffmpeg-static…");
+      spawnSync(process.execPath, [path.join(carpeta, "install.js")], { cwd: carpeta, stdio: "inherit" });
+    } catch {}
+  }
   if (!ruta || !fs.existsSync(ruta)) return false;
   instalarLocal(ruta, "ffmpeg");
   return true;
