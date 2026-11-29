@@ -12,7 +12,7 @@ import { manejarComando } from "./src/nucleo/comandos.js";
 import { checkTriviaAnswer, hayTriviaEn } from "./src/economia/trivia.js";
 import { iniciarSubbots, usarPagina, fijarSocketPrincipal } from "./src/subbots/gestor.js";
 import { reclamarMensaje, reclamarConteo, fijarPrincipal, fijarGruposPrincipal } from "./src/subbots/dedupe.js";
-import { sesionPrincipal, limpiarSesionesLocales, vigilarDescifrado } from "./motores/sesiones-mongo.js";
+import { sesionPrincipal, limpiarSesionesLocales, vigilarDescifrado, borrarSesionPrincipal, espejoSesionActivo } from "./motores/sesiones-mongo.js";
 import { iniciarCobranzaPrestamos } from "./src/economia/prestamos.js";
 import { iniciarCobranzaFiados } from "./motores/fiados.js";
 import { procesarEspera, hayEsperaEn } from "./src/nucleo/espera.js";
@@ -643,6 +643,17 @@ async function startBot() {
       try { sock.end(undefined); } catch {}
       if (statusCode === DisconnectReason.loggedOut) {
         console.log(chalk.yellow("La sesion fue cerrada desde WhatsApp. Borra la carpeta auth_info y vincula de nuevo."));
+        if (espejoSesionActivo()) {
+          // Hosting con disco temporal: se limpia la sesión muerta (disco y MongoDB) y se pide vincular de nuevo solo.
+          try { await borrarSesionPrincipal("auth_info"); } catch (e) { console.log("No se pudo borrar la sesion: " + e.message); }
+          const ahoraCierre = Date.now();
+          if (ahoraCierre - (globalThis.__ultimoCierreSesion || 0) > 60000) {   // evita un ciclo si el cierre se repite al instante
+            globalThis.__ultimoCierreSesion = ahoraCierre;
+            setTimeout(startBot, 3000);
+          } else {
+            console.log(chalk.yellow("La sesion se cerró otra vez enseguida: reinicia el bot manualmente (Render: Manual Deploy → Restart)."));
+          }
+        }
       } else {
         let espera = 3000;
         if (statusCode === DisconnectReason.connectionReplaced) {
