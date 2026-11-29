@@ -62,9 +62,28 @@ async function correr(comando, args, tiempoMs = 120000) {
   return `${stdout}${stderr}`.trim();
 }
 
+// De dónde traer los cambios. Orden: remoto "origin" (Termux, CMD, Railway: igual que siempre) → cualquier otro remoto →
+// GIT_REMOTE_URL → URL armada con RENDER_GIT_REPO_SLUG. Render clona el repo pero no deja configurado "origin"; en ese caso
+// se usa la URL directamente en fetch, sin escribir nada en la configuración de git (no afecta a otros hostings).
+async function remotoDeGithub() {
+  let remotos = [];
+  try {
+    remotos = (await correr("git", ["remote"], 15000)).split(/\s+/).filter(Boolean);
+  } catch {}
+  if (remotos.includes("origin")) return "origin";
+  if (remotos.length) return remotos[0];
+  const url = String(process.env.GIT_REMOTE_URL || "").trim();
+  if (url) return url;
+  const slug = String(process.env.RENDER_GIT_REPO_SLUG || "").trim().replace(/^\/+|\/+$/g, "");
+  if (/^[\w.-]+\/[\w.-]+$/.test(slug)) return `https://github.com/${slug}.git`;
+  const error = new Error("sin remoto de git");
+  error.stderr = "No hay remoto de git configurado (sin origin ni GIT_REMOTE_URL).";
+  throw error;
+}
+
 // Rama a actualizar. Render y otros hostings dejan git "sin rama" (HEAD separado) y `git pull` falla con
 // "You are not currently on a branch"; por eso se busca la rama aparte y se usa fetch + merge.
-async function ramaDeGithub() {
+async function ramaDeGithub(remoto) {
   try {
     const actual = (await correr("git", ["symbolic-ref", "--short", "-q", "HEAD"], 15000)).trim();
     if (actual) return actual;
@@ -76,7 +95,7 @@ async function ramaDeGithub() {
     if (nombre) return nombre;
   } catch {}
   try {
-    const r = await correr("git", ["ls-remote", "--symref", "origin", "HEAD"], 30000);
+    const r = await correr("git", ["ls-remote", "--symref", remoto, "HEAD"], 30000);
     const m = r.match(/ref:\s+refs\/heads\/(\S+)\s+HEAD/);
     if (m) return m[1];
   } catch {}
@@ -86,8 +105,9 @@ async function ramaDeGithub() {
 // Trae lo nuevo de GitHub sin depender de estar en una rama. --autostash guarda y devuelve los cambios locales
 // (por ejemplo un package.json modificado en Termux) en vez de rechazar la actualización.
 async function traerCambios() {
-  const rama = await ramaDeGithub();
-  await correr("git", ["fetch", "origin", rama], 120000);
+  const remoto = await remotoDeGithub();
+  const rama = await ramaDeGithub(remoto);
+  await correr("git", ["fetch", remoto, rama], 120000);
   try {
     return await correr("git", ["merge", "--ff-only", "--autostash", "FETCH_HEAD"], 120000);
   } catch (e) {
@@ -105,6 +125,7 @@ function pistaGit(texto) {
   if (/would be overwritten|local changes|conflict/i.test(t)) return "Hay archivos modificados en el bot que chocan con los de GitHub.";
   if (/could not resolve host|unable to access|timed out|timeout|network|ssl/i.test(t)) return "No se pudo conectar con GitHub. Revisa la conexión a internet del servidor.";
   if (/authentication|could not read username|repository not found|denied/i.test(t)) return "GitHub no dejó entrar: si el repositorio es privado hace falta un token en la URL del remoto.";
+  if (/sin remoto de git|no hay remoto/i.test(t)) return "Este servidor no dejó configurado el repositorio. Agrega la variable GIT_REMOTE_URL con la URL de tu repositorio de GitHub.";
   if (/not a git repository/i.test(t)) return "Esta carpeta no es un repositorio de git (se subió como zip, sin clonar).";
   return "Git no pudo traer los cambios. Puede haber archivos modificados en el bot o un problema de conexión.";
 }
