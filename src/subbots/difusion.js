@@ -1,4 +1,4 @@
-import { socketsSubbots, estadoSubbots, socketPrincipal } from "./gestor.js";
+import { socketsSubbots, estadoSubbots } from "./gestor.js";
 import { delayAleatorio } from "../../motores/antiban.js";
 
 // Pausa entre grupo y grupo de CADA subbot (cada número es una cuenta distinta, así que ellos sí van en paralelo).
@@ -24,7 +24,7 @@ const limpiar = (jid) => {
 // Lista de menciones de un grupo (mismo criterio que .tag: el id con el que WhatsApp lista al participante).
 const mencionesDe = (g) => (g.participants || []).map((p) => p.id).filter(Boolean);
 
-async function difundirDesde({ numero, sock }, texto, visible, estado, gruposPrincipal) {
+async function difundirDesde({ numero, sock }, texto, visible, estado) {
   let grupos;
   try {
     grupos = Object.values(await sock.groupFetchAllParticipating());
@@ -32,10 +32,6 @@ async function difundirDesde({ numero, sock }, texto, visible, estado, gruposPri
     estado.errores.push(`${numero}: no pude leer sus grupos (${e.message})`);
     return;
   }
-  // Solo grupos de los subbots: si el bot principal también está en el grupo, ahí no se manda nada.
-  const antes = grupos.length;
-  grupos = grupos.filter((g) => !gruposPrincipal.has(g.id));
-  estado.omitidos += antes - grupos.length;
   estado.total += grupos.length;
 
   for (const g of grupos) {
@@ -58,18 +54,7 @@ async function difundirDesde({ numero, sock }, texto, visible, estado, gruposPri
   }
 }
 
-// Ids de los grupos donde está el bot principal (para excluirlos). Si no se pueden leer, se aborta antes que mandar de más.
-async function gruposDelPrincipal() {
-  const principal = socketPrincipal();
-  if (!principal) return new Set();
-  try {
-    return new Set(Object.keys(await principal.groupFetchAllParticipating()));
-  } catch {
-    throw new Error("sin_grupos_principal");
-  }
-}
-
-// Manda `texto` mencionando a todos desde todos los subbots conectados, en los grupos donde estén ellos y NO el bot principal.
+// Manda `texto` mencionando a todos desde todos los subbots conectados, en todos los grupos donde estén.
 // Devuelve el resumen cuando termina. `alProgresar(estado)` se llama cada ~25 envíos.
 export async function difundirSubbots(texto, { visible = false, alProgresar } = {}) {
   if (actual) throw new Error("ya_en_curso");
@@ -77,9 +62,7 @@ export async function difundirSubbots(texto, { visible = false, alProgresar } = 
   const subs = socketsSubbots().filter((s) => enLinea.has(s.numero));
   if (!subs.length) throw new Error("sin_subbots");
 
-  const gruposPrincipal = await gruposDelPrincipal();
-  if (actual) throw new Error("ya_en_curso");
-  const estado = (actual = { cancelado: false, inicio: Date.now(), subs: subs.length, total: 0, omitidos: 0, enviados: 0, fallidos: 0, errores: [] });
+  const estado = (actual = { cancelado: false, inicio: Date.now(), subs: subs.length, total: 0, enviados: 0, fallidos: 0, errores: [] });
   let ultimoAviso = 0;
   const vigilante = alProgresar && setInterval(() => {
     const hecho = estado.enviados + estado.fallidos;
@@ -90,7 +73,7 @@ export async function difundirSubbots(texto, { visible = false, alProgresar } = 
   }, 5000);
 
   try {
-    await Promise.all(subs.map((s) => difundirDesde(s, texto, visible, estado, gruposPrincipal)));
+    await Promise.all(subs.map((s) => difundirDesde(s, texto, visible, estado)));
   } finally {
     clearInterval(vigilante);
     actual = null;
