@@ -10,6 +10,7 @@ import { guardarFiados } from "../../../motores/fiados.js";
 import { tarjeta } from "../../economia/formato.js";
 import { enviarNativeFlow } from "../../../motores/botones-nativos.js";
 import { ajusteBot } from "../../../motores/ajustes-bot.js";
+import { nombreEntorno } from "../../../motores/entorno.js";
 
 const execFileAsync = promisify(execFile);
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -18,14 +19,75 @@ const LIMITE_SALIDA = 1500;
 
 let enCurso = false;
 
+const esWin = process.platform === "win32";
+
+// Ejecuta un comando en la carpeta del bot. En Windows (CMD) npm es "npm.cmd" y necesita shell; el resto va directo.
 async function correr(comando, args, tiempoMs = 120000) {
-  const { stdout, stderr } = await execFileAsync(comando, args, {
+  const esNpm = comando === "npm";
+  const { stdout, stderr } = await execFileAsync(esNpm && esWin ? "npm.cmd" : comando, args, {
     cwd: RAIZ,
     timeout: tiempoMs,
     maxBuffer: 10 * 1024 * 1024,
+    shell: esNpm && esWin,
+    windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
   });
   return `${stdout}${stderr}`.trim();
+}
+
+// Rama a actualizar. Render y otros hostings dejan git "sin rama" (HEAD separado) y `git pull` falla con
+// "You are not currently on a branch"; por eso se busca la rama aparte y se usa fetch + merge.
+async function ramaDeGithub() {
+  try {
+    const actual = (await correr("git", ["symbolic-ref", "--short", "-q", "HEAD"], 15000)).trim();
+    if (actual) return actual;
+  } catch {}
+  for (const v of [process.env.GIT_BRANCH, process.env.RENDER_GIT_BRANCH]) if (v) return v;
+  try {
+    const r = await correr("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], 15000);
+    const nombre = r.trim().replace(/^origin\//, "");
+    if (nombre) return nombre;
+  } catch {}
+  try {
+    const r = await correr("git", ["ls-remote", "--symref", "origin", "HEAD"], 30000);
+    const m = r.match(/ref:\s+refs\/heads\/(\S+)\s+HEAD/);
+    if (m) return m[1];
+  } catch {}
+  return "main";
+}
+
+// Trae lo nuevo de GitHub sin depender de estar en una rama. --autostash guarda y devuelve los cambios locales
+// (por ejemplo un package.json modificado en Termux) en vez de rechazar la actualización.
+async function traerCambios() {
+  const rama = await ramaDeGithub();
+  await correr("git", ["fetch", "origin", rama], 120000);
+  try {
+    return await correr("git", ["merge", "--ff-only", "--autostash", "FETCH_HEAD"], 120000);
+  } catch (e) {
+    // Git viejo sin --autostash: se reintenta sin esa opción.
+    if (/unknown option|unrecognized|usage: git merge/i.test(String(e.stderr || e.message))) {
+      return await correr("git", ["merge", "--ff-only", "FETCH_HEAD"], 120000);
+    }
+    throw e;
+  }
+}
+
+function pistaGit(texto) {
+  const t = String(texto);
+  if (/fast-forward|diverg|unrelated histories/i.test(t)) return "El bot tiene cambios propios que chocan con GitHub (se editó algo directamente en el servidor).";
+  if (/would be overwritten|local changes|conflict/i.test(t)) return "Hay archivos modificados en el bot que chocan con los de GitHub.";
+  if (/could not resolve host|unable to access|timed out|timeout|network|ssl/i.test(t)) return "No se pudo conectar con GitHub. Revisa la conexión a internet del servidor.";
+  if (/authentication|could not read username|repository not found|denied/i.test(t)) return "GitHub no dejó entrar: si el repositorio es privado hace falta un token en la URL del remoto.";
+  if (/not a git repository/i.test(t)) return "Esta carpeta no es un repositorio de git (se subió como zip, sin clonar).";
+  return "Git no pudo traer los cambios. Puede haber archivos modificados en el bot o un problema de conexión.";
+}
+
+// Render: pide un redespliegue con el Deploy Hook (Settings → Deploy Hook). Es la forma permanente de actualizar allí.
+async function redesplegarRender() {
+  const hook = process.env.RENDER_DEPLOY_HOOK || process.env.DEPLOY_HOOK_URL;
+  if (!hook) return { ok: false, motivo: "falta" };
+  const res = await fetch(hook, { method: "POST" });
+  return res.ok ? { ok: true } : { ok: false, motivo: `Render respondió ${res.status}` };
 }
 
 const MAX_LISTA = 12;
@@ -68,8 +130,10 @@ async function reiniciar() {
 
   if (!supervisado()) {
     // El bot no se inició con npm start: se lanza una copia nueva (espera 3 s a que esta se cierre y libere el puerto).
+    // Se hace con el propio Node para que funcione igual en Termux, CMD (Windows) y Linux.
     try {
-      const hijo = spawn("sh", ["-c", "sleep 3; exec node index.js"], {
+      const espera = "setTimeout(()=>{require('child_process').spawn(process.execPath,['index.js'],{cwd:process.cwd(),stdio:'inherit'})},3000)";
+      const hijo = spawn(process.execPath, ["-e", espera], {
         cwd: RAIZ,
         detached: true,
         stdio: "inherit",
@@ -88,8 +152,8 @@ async function reiniciar() {
 
 export default {
   names: [".update", ".actualizar", ".reiniciar"],
-  usage: ".update | .update reiniciar",
-  desc: "Actualizar el bot desde GitHub (git pull) y reiniciarlo (solo owner)",
+  usage: ".update | .update reiniciar | .update deploy (Render)",
+  desc: "Actualizar el bot desde GitHub y reiniciarlo; funciona en Termux, CMD, Render y otros hostings (solo owner)",
   category: "Utilidad",
   handler: ownerCommand(async ({ sock, from, msg, cleanText, reply }) => {
     if (enCurso) return reply({ text: "⏳ Ya hay una actualización en curso." });
@@ -100,19 +164,43 @@ export default {
       const soloReiniciar = comando === ".reiniciar" || opcion === "reiniciar";
       let cambios = [];
 
+      if (opcion === "deploy") {
+        const r = await redesplegarRender();
+        if (r.ok) {
+          return reply({
+            text: tarjeta({
+              emoji: "🚀",
+              titulo: "REDESPLIEGUE PEDIDO",
+              relato: "Render va a bajar la última versión de GitHub y reiniciar el bot. Tarda entre 1 y 3 minutos.",
+              tip: "Si la sesión de WhatsApp no se guarda en MongoDB, puede pedir vincular de nuevo."
+            })
+          });
+        }
+        return reply({
+          text: tarjeta({
+            emoji: "⚙️",
+            titulo: "REDESPLIEGUE NO DISPONIBLE",
+            relato: r.motivo === "falta"
+              ? "Falta la variable RENDER_DEPLOY_HOOK. En Render: Settings → Deploy Hook, copia la URL y agrégala en Environment con ese nombre."
+              : `No se pudo pedir el redespliegue (${r.motivo}).`
+          })
+        });
+      }
+
       if (!soloReiniciar) {
         await reply({ text: "🔄 Buscando actualizaciones en GitHub…" });
 
         const antes = (await correr("git", ["rev-parse", "HEAD"])).trim();
         try {
-          await correr("git", ["pull", "--ff-only"]);
+          await traerCambios();
         } catch (e) {
+          const detalle = String(e.stderr || e.message);
           return reply({
             text: tarjeta({
               emoji: "❌",
               titulo: "NO SE PUDO ACTUALIZAR",
-              relato: "Git no pudo traer los cambios. Puede haber archivos modificados en el bot o un problema de conexión.",
-              lineas: [`\`\`\`${recortar(String(e.stderr || e.message))}\`\`\``],
+              relato: pistaGit(detalle),
+              lineas: [`\`\`\`${recortar(detalle)}\`\`\``],
               tip: "El bot sigue encendido con la versión actual."
             })
           });
@@ -141,7 +229,7 @@ export default {
 
         for (const archivo of cambios.filter((f) => f.endsWith(".js") && fs.existsSync(path.join(RAIZ, f)))) {
           try {
-            await correr("node", ["--check", archivo], 30000);
+            await correr(process.execPath, ["--check", archivo], 30000);
           } catch (e) {
             return reply({
               text: tarjeta({
@@ -183,11 +271,14 @@ export default {
           ]
         });
 
+        const aviso = nombreEntorno() === "Render"
+          ? `${texto}\n\n> En Render este cambio dura hasta que el servicio se reinicie. Para dejarlo fijo usa *.update deploy* o *Manual Deploy*.`
+          : texto;
         const enviado = await enviarNativeFlow({
           sock,
           from,
           msg,
-          texto,
+          texto: aviso,
           footer: ajusteBot("botNameShort"),
           botones: [{ name: "quick_reply", params: { display_text: "🔄 Reiniciar", id: ".update reiniciar" } }]
         });
