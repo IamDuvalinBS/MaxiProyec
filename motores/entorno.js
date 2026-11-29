@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
@@ -14,6 +15,49 @@ try {
 } catch {}
 
 export const esTermux = /com\.termux/.test(process.env.PREFIX || "") || Boolean(process.env.TERMUX_VERSION);
+
+// Cookies para yt-dlp (YouTube pide "confirma que no eres un robot" a las IP de servidores como Render). Dos formas:
+//  - YTDLP_COOKIES     = ruta de un cookies.txt (en Render: Secret File, queda en /etc/secrets/cookies.txt)
+//  - YTDLP_COOKIES_TXT = el CONTENIDO del cookies.txt pegado en una variable de entorno
+// Esto antes vivía solo en lanzador.js: si el hosting arrancaba con "node index.js", las cookies nunca llegaban a yt-dlp. Aquí corre en
+// cualquier forma de arrancar. Sin esas variables no hace nada. yt-dlp reescribe el archivo al terminar y las carpetas de secretos son
+// de solo lectura, así que se usa una copia en la carpeta temporal.
+function normalizarCookies(texto) {
+  let t = String(texto).replace(/\r\n?/g, "\n").trim();
+  // Al pegar en un panel web las tabulaciones suelen volverse espacios y yt-dlp rechaza el archivo: se vuelven a poner.
+  if (!t.includes("\t")) {
+    t = t.split("\n").map((l) => {
+      if (!l.trim() || (l.startsWith("#") && !l.startsWith("#HttpOnly_"))) return l;
+      const c = l.trim().split(/\s+/);
+      return c.length >= 7 ? [...c.slice(0, 6), c.slice(6).join(" ")].join("\t") : l;
+    }).join("\n");
+  }
+  if (!/^# (Netscape )?HTTP Cookie File/m.test(t)) t = "# Netscape HTTP Cookie File\n" + t;
+  return t + "\n";
+}
+try {
+  const copia = path.join(os.tmpdir(), `maxi-cookies-${typeof process.getuid === "function" ? process.getuid() : "x"}.txt`);
+  const ruta = process.env.YTDLP_COOKIES;
+  let listo = false;
+  if (ruta && fs.existsSync(ruta)) {
+    let escribible = true;
+    try { fs.accessSync(ruta, fs.constants.W_OK); } catch { escribible = false; }
+    if (!escribible) {
+      fs.copyFileSync(ruta, copia);
+      fs.chmodSync(copia, 0o600);
+      listo = true;
+    }
+  } else if (process.env.YTDLP_COOKIES_TXT && process.env.YTDLP_COOKIES_TXT.trim()) {
+    fs.writeFileSync(copia, normalizarCookies(process.env.YTDLP_COOKIES_TXT), { mode: 0o600 });
+    listo = true;
+  }
+  if (listo) {
+    process.env.YTDLP_COOKIES = copia;
+    console.log("[cookies] yt-dlp usará las cookies configuradas (copia temporal lista).");
+  }
+} catch (e) {
+  console.log("[cookies] No se pudieron preparar las cookies:", e.message);
+}
 
 // ./bin guarda yt-dlp y ffmpeg del proyecto (los instala scripts/instalar-herramientas.mjs). Antes solo lanzador.js lo ponía en el PATH,
 // así que si el hosting arrancaba con "node index.js" (o el bot se reiniciaba por otro camino) yt-dlp existía pero no se encontraba.
