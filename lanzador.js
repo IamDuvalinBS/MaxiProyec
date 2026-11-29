@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
 import { limiteMemoriaMb } from "./motores/entorno.js";
+import { iniciarAutoPing } from "./motores/autoping.js";
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 // ./bin guarda yt-dlp y ffmpeg del proyecto (los instala scripts/instalar-herramientas.mjs). Va primero en el PATH del bot.
@@ -54,3 +55,4 @@ for (const senal of ["SIGINT", "SIGTERM"]) {
 }
 
 lanzar();
+iniciarAutoPing({ puerto: process.env.PORT });   // cada 5 min el bot se pide /health y anota cómo va (AUTOPING=0 lo apaga)
