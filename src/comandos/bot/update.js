@@ -11,6 +11,7 @@ import { tarjeta } from "../../economia/formato.js";
 import { enviarNativeFlow } from "../../../motores/botones-nativos.js";
 import { ajusteBot } from "../../../motores/ajustes-bot.js";
 import { nombreEntorno } from "../../../motores/entorno.js";
+import { vaciarSesionesSubs } from "../../../motores/sesiones-mongo.js";
 
 const execFileAsync = promisify(execFile);
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -68,6 +69,11 @@ async function traerCambios() {
     if (/unknown option|unrecognized|usage: git merge/i.test(String(e.stderr || e.message))) {
       return await correr("git", ["merge", "--ff-only", "FETCH_HEAD"], 120000);
     }
+    // Render clona el repo de forma superficial y el historial puede no coincidir: ahí no hay cambios locales que
+    // cuidar (todo lo propio vive en MongoDB), así que se iguala el código a GitHub. En Termux/PC no se toca nada.
+    if (nombreEntorno() === "Render" && /fast-forward|diverg|unrelated histories|not possible/i.test(String(e.stderr || e.message))) {
+      return await correr("git", ["reset", "--hard", "FETCH_HEAD"], 120000);
+    }
     throw e;
   }
 }
@@ -115,7 +121,22 @@ const recortar = (texto) => (texto.length > LIMITE_SALIDA ? `…${texto.slice(-L
 
 const supervisado = () => process.env.MAXI_SUPERVISADO === "1";
 
+// Guarda todo lo pendiente (cuentas, karma, fiados y la sesión de WhatsApp en MongoDB) antes de reiniciar o redesplegar.
+// Tiene tope de tiempo para que un MongoDB lento no deje el comando colgado.
+async function guardarTodoAntesDeApagar() {
+  const tope = new Promise((r) => setTimeout(r, 8000));
+  await Promise.race([
+    Promise.allSettled([guardarCuentasPendientes(), guardarKarma(), guardarFiados(), vaciarSesionesSubs()]),
+    tope
+  ]);
+}
+
 async function reiniciar() {
+  try {
+    await guardarTodoAntesDeApagar();
+  } catch (e) {
+    console.log(`❌ No se pudo guardar antes de reiniciar: ${e.message}`);
+  }
   try {
     await guardarCuentasPendientes();
   } catch (e) {
@@ -165,6 +186,7 @@ export default {
       let cambios = [];
 
       if (opcion === "deploy") {
+        await guardarTodoAntesDeApagar();   // la sesión de WhatsApp queda en MongoDB antes de que Render cambie de contenedor
         const r = await redesplegarRender();
         if (r.ok) {
           return reply({
@@ -172,7 +194,7 @@ export default {
               emoji: "🚀",
               titulo: "REDESPLIEGUE PEDIDO",
               relato: "Render va a bajar la última versión de GitHub y reiniciar el bot. Tarda entre 1 y 3 minutos.",
-              tip: "Si la sesión de WhatsApp no se guarda en MongoDB, puede pedir vincular de nuevo."
+              tip: "La sesión de WhatsApp se guarda en MongoDB antes del redespliegue, así que no debería pedir vincular de nuevo."
             })
           });
         }
@@ -195,6 +217,11 @@ export default {
           await traerCambios();
         } catch (e) {
           const detalle = String(e.stderr || e.message);
+          if (/not a git repository/i.test(detalle) && (process.env.RENDER_DEPLOY_HOOK || process.env.DEPLOY_HOOK_URL)) {
+            await guardarTodoAntesDeApagar();
+            const r = await redesplegarRender();
+            if (r.ok) return reply({ text: tarjeta({ emoji: "🚀", titulo: "REDESPLIEGUE PEDIDO", relato: "Aquí no hay git, así que pedí a Render que baje la última versión de GitHub y reinicie. Tarda entre 1 y 3 minutos." }) });
+          }
           return reply({
             text: tarjeta({
               emoji: "❌",
