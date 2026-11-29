@@ -8,7 +8,7 @@ const textoDe = (m) => m?.conversation || m?.extendedTextMessage?.text || m?.ima
 export default {
   names: [".tagsubs", ".avisosubs", ".tagallsubs"],
   usage: ".tagsubs <mensaje>",
-  desc: "Los subbots mencionan a todos en sus grupos",
+  desc: "Los subbots mencionan a todos en sus grupos (sin tocar los grupos del bot principal)",
   category: "Owner",
   handler: ownerCommand(async ({ cleanText, msg, reply }) => {
     let resto = textoTrasComando(cleanText);
@@ -42,6 +42,7 @@ export default {
         "",
         `Subbots:: *${r.subs}*`,
         `Enviados:: *${r.enviados}* de *${r.total}* grupos`,
+        `Omitidos (con el bot principal):: *${r.omitidos}*`,
         `Fallidos:: *${r.fallidos}*`,
         `Duración:: *${min} min*`
       ];
@@ -49,6 +50,7 @@ export default {
       await reply({ text: lineas.join("\n") });
     } catch (e) {
       if (e.message === "sin_subbots") return reply({ text: "⚠️ No hay subbots conectados ahora mismo." });
+      if (e.message === "sin_grupos_principal") return reply({ text: "⚠️ No pude leer los grupos del bot principal, así que no envié nada (para no mandar a sus grupos). Intenta de nuevo en un momento." });
       if (e.message === "ya_en_curso") return reply({ text: "⏳ Ya hay un envío en curso." });
       throw e;
     }

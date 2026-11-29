@@ -1,5 +1,5 @@
 import { ownerCommand } from "../../../motores/owner.js";
-import { estadoSubbots } from "../../subbots/gestor.js";
+import { estadoSubbots, socketPrincipal } from "../../subbots/gestor.js";
 
 export default {
   names: [".subs", ".subbots"],
@@ -10,9 +10,17 @@ export default {
     const { limite, lista } = estadoSubbots();
     const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
     const memoria = process.memoryUsage();
+    const idPrincipal = socketPrincipal()?.user?.id;
+    const numPrincipal = idPrincipal ? idPrincipal.split(":")[0].split("@")[0] : null;
     const filas = lista.map((s) => `• ${s.numero} › ${s.vinculando ? "vinculando" : s.enLinea ? "en línea" : `reconectando (${s.reintentos})`}`);
     await reply({
+      mentions: numPrincipal ? [`${numPrincipal}@s.whatsapp.net`] : [],
       text: [
+        "👑 *BOT PRINCIPAL*",
+        "",
+        numPrincipal ? `Número:: *+${numPrincipal}*` : "Número:: *no disponible*",
+        numPrincipal ? `Etiqueta:: @${numPrincipal}` : "",
+        "",
         "🤖 *SUBBOTS*",
         "",
         `Activos:: *${lista.length}/${limite}*`,
