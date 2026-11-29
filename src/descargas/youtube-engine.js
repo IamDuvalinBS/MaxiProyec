@@ -674,6 +674,7 @@ function mensajeSinServicio(motivoYtdlp = "") {
       ? " YouTube rechazó las cookies configuradas (vencieron o las bloqueó): exporta unas nuevas de una cuenta secundaria."
       : " YouTube pidió verificación anti-bot a este servidor: configura cookies de yt-dlp (YTDLP_COOKIES_TXT).";
   }
+  else if (/yt-dlp no arranca/i.test(t)) pista = ` yt-dlp está instalado pero no arranca: ${t.replace(/^[\s\S]*yt-dlp no arranca:\s*/i, "").slice(0, 160)}.`;
   else if (/no instalado|ENOENT/i.test(t)) {
     const { instalando, resultado } = estadoInstalacionHerramientas();
     if (instalando) pista = " yt-dlp se está instalando ahora mismo: intenta de nuevo en un minuto.";
@@ -717,28 +718,39 @@ function liberarTurnoYtdlp() {
 
 let ytdlpDisponible = null;
 let ytdlpRevisadoEn = 0;
+let ytdlpUltimoFallo = ""; // por qué falló la última comprobación cuando yt-dlp EXISTE pero no arranca (no es lo mismo que "no instalado")
 const REVISAR_YTDLP_CADA_MS = 60000;
+let ytdlpYaAvisado = false;
 async function hayYtdlp() {
   // Si ya se encontró, se recuerda. Si NO estaba, se vuelve a revisar cada minuto: el lanzador lo instala en segundo plano al arrancar
   // (Render, VPS, CMD), y antes el "no instalado" se quedaba guardado hasta reiniciar aunque yt-dlp ya estuviera listo.
   if (ytdlpDisponible === true) return true;
   if (ytdlpDisponible === false && Date.now() - ytdlpRevisadoEn < REVISAR_YTDLP_CADA_MS) return false;
   try {
-    await execFileAsync("yt-dlp", ["--version"], { timeout: 15000 });
+    // 45 s: en servidores con poca CPU el binario suelto de yt-dlp tarda en descomprimirse la primera vez.
+    await execFileAsync("yt-dlp", ["--version"], { timeout: 45000, killSignal: "SIGKILL" });
     ytdlpDisponible = true;
+    ytdlpUltimoFallo = "";
     console.log("[youtube] yt-dlp detectado.");
   } catch (e) {
+    ytdlpDisponible = false;
+    ytdlpRevisadoEn = Date.now();
     if (e.code === "ENOENT") {
-      if (ytdlpDisponible === null) console.log('[youtube] yt-dlp no está instalado; se usa el motor interno (para instalarlo: pip install -U "yt-dlp[default]")');
-      ytdlpDisponible = false;
-      ytdlpRevisadoEn = Date.now();
+      if (!ytdlpUltimoFallo && !ytdlpYaAvisado) console.log('[youtube] yt-dlp no está instalado; se usa el motor interno (para instalarlo: pip install -U "yt-dlp[default]")');
+      ytdlpYaAvisado = true;
+      ytdlpUltimoFallo = "";
       instalarHerramientasEnSegundoPlano(); // no hace nada en Termux, ni si ya se intentó hace poco
+    } else {
+      // El archivo existe pero no corre (sin permisos, falta una librería, se agotó el tiempo…): antes se decía "no instalado", que confundía.
+      ytdlpUltimoFallo = e.killed
+        ? "tardó más de 45 s en arrancar (el servidor tiene poca CPU)"
+        : (String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "error desconocido").slice(0, 160);
+      console.log(`[youtube] yt-dlp existe pero no arranca: ${ytdlpUltimoFallo}`);
     }
     return false;
   }
   return ytdlpDisponible;
 }
-
 // Al arrancar se revisa una vez (con 20 s de calma para no competir con el inicio del bot): si falta, empieza la instalación sin esperar al primer pedido.
 setTimeout(() => { hayYtdlp().catch(() => {}); }, 20000).unref();
 
@@ -752,7 +764,7 @@ function limpiarArchivosYtdlp(base) {
 
 // Devuelve la ruta del archivo descargado (quien la reciba debe borrarla).
 async function ejecutarYtdlp(link, formato, extra, tiempoMs = 180000) {
-  if (!(await hayYtdlp())) throw new Error("yt-dlp no instalado");
+  if (!(await hayYtdlp())) throw new Error(ytdlpUltimoFallo ? `yt-dlp no arranca: ${ytdlpUltimoFallo}` : "yt-dlp no instalado");
   const base = `ytdlp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await esperarTurnoYtdlp();
   try {
