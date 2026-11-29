@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import * as baileys from "@fer2809fl/baileys";
 import { obtenerBase } from "./db.js";
+import { nombreEntorno } from "./entorno.js";
 
 const COLECCION_SUBS = "subbots";
 const COLECCION_CLAVES = "subbots_keys";
@@ -216,7 +217,13 @@ async function escribirAtomico(archivo, texto, sincronizar = true) {
 // Cada archivo de auth_info se copia también a MongoDB (colección auth_principal) y, si al arrancar no hay sesión en disco,
 // se restaura desde ahí. Si MongoDB no está disponible, todo sigue funcionando solo con el disco como antes.
 const COLECCION_PRINCIPAL = "auth_principal";
-const ESPEJO_ACTIVO = process.env.ESPEJO_SESION_MONGO !== "0";
+// Solo se activa solo en hostings con disco temporal. En Termux, PC y servidores con disco propio todo funciona como
+// siempre (borrar auth_info vuelve a pedir vincular). ESPEJO_SESION_MONGO=1 lo fuerza y =0 lo apaga en cualquier sitio.
+const HOSTINGS_DISCO_TEMPORAL = new Set(["Render", "Railway", "Koyeb", "Fly.io", "Heroku", "Hugging Face", "Replit"]);
+const ESPEJO_ACTIVO = process.env.ESPEJO_SESION_MONGO === "1"
+  || (process.env.ESPEJO_SESION_MONGO !== "0" && HOSTINGS_DISCO_TEMPORAL.has(nombreEntorno()));
+
+export const espejoSesionActivo = () => ESPEJO_ACTIVO;
 
 async function esperarBase(maxMs) {
   const limite = Date.now() + maxMs;
@@ -296,7 +303,32 @@ function crearEspejo(dir) {
     console.log("☁️ Sesión principal copiada a MongoDB: ya no hará falta vincular de nuevo tras un redespliegue.");
   };
 
-  return { encolar, vaciar, sembrar };
+  const descartar = () => {
+    if (temporizador) { clearTimeout(temporizador); temporizador = null; }
+    pendientes.clear();
+  };
+
+  return { encolar, vaciar, sembrar, descartar };
+}
+
+let espejoActual = null;
+
+// Sesión cerrada desde WhatsApp (401): borra la sesión del disco y su copia en MongoDB para que el bot pida vincular
+// de nuevo en vez de restaurar una sesión muerta una y otra vez.
+export async function borrarSesionPrincipal(carpeta) {
+  if (!ESPEJO_ACTIVO) return;   // sin espejo, se deja todo como estaba (comportamiento de siempre)
+  try { espejoActual?.descartar(); } catch {}
+  vaciadores.delete("principal");
+  const dir = path.resolve(carpeta);
+  for (const nombre of await fs.promises.readdir(dir).catch(() => [])) {
+    await fs.promises.unlink(path.join(dir, nombre)).catch(() => {});
+  }
+  try {
+    const base = obtenerBase();
+    if (base) await base.collection(COLECCION_PRINCIPAL).deleteMany({});
+  } catch (e) {
+    console.log(`[sesion] no se pudo borrar la copia en MongoDB: ${e.message}`);
+  }
 }
 
 export async function sesionPrincipal(carpeta, logger) {
@@ -322,6 +354,7 @@ export async function sesionPrincipal(carpeta, logger) {
   const archivoCreds = ruta("creds.json");
   const archivoCopia = ruta("creds.json.bak");
   const espejo = crearEspejo(dir);
+  espejoActual = espejo;
   vaciadores.set("principal", espejo.vaciar);   // se vacía al apagar/reiniciar (ver vaciarSesionesSubs)
 
   if (ESPEJO_ACTIVO && !fs.existsSync(archivoCreds) && !fs.existsSync(archivoCopia)) {
