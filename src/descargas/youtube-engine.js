@@ -706,15 +706,22 @@ function liberarTurnoYtdlp() {
 }
 
 let ytdlpDisponible = null;
+let ytdlpRevisadoEn = 0;
+const REVISAR_YTDLP_CADA_MS = 60000;
 async function hayYtdlp() {
-  if (ytdlpDisponible !== null) return ytdlpDisponible;
+  // Si ya se encontró, se recuerda. Si NO estaba, se vuelve a revisar cada minuto: el lanzador lo instala en segundo plano al arrancar
+  // (Render, VPS, CMD), y antes el "no instalado" se quedaba guardado hasta reiniciar aunque yt-dlp ya estuviera listo.
+  if (ytdlpDisponible === true) return true;
+  if (ytdlpDisponible === false && Date.now() - ytdlpRevisadoEn < REVISAR_YTDLP_CADA_MS) return false;
   try {
     await execFileAsync("yt-dlp", ["--version"], { timeout: 15000 });
     ytdlpDisponible = true;
+    console.log("[youtube] yt-dlp detectado.");
   } catch (e) {
     if (e.code === "ENOENT") {
+      if (ytdlpDisponible === null) console.log('[youtube] yt-dlp no está instalado; se usa el motor interno (para instalarlo: pip install -U "yt-dlp[default]")');
       ytdlpDisponible = false;
-      console.log('[youtube] yt-dlp no está instalado; se usa el motor interno (para instalarlo: pip install -U "yt-dlp[default]")');
+      ytdlpRevisadoEn = Date.now();
     }
     return false;
   }
