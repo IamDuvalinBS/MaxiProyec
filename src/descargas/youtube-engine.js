@@ -669,7 +669,11 @@ const MENSAJE_SIN_SERVICIO = "Los servicios de descarga no respondieron en este 
 function mensajeSinServicio(motivoYtdlp = "") {
   const t = String(motivoYtdlp);
   let pista = "";
-  if (/sign in to confirm|not a bot|cookies/i.test(t)) pista = " YouTube pidió verificación anti-bot a este servidor: configura cookies de yt-dlp (YTDLP_COOKIES_TXT).";
+  if (/sign in to confirm|not a bot|cookies/i.test(t)) {
+    pista = process.env.YTDLP_COOKIES
+      ? " YouTube rechazó las cookies configuradas (vencieron o las bloqueó): exporta unas nuevas de una cuenta secundaria."
+      : " YouTube pidió verificación anti-bot a este servidor: configura cookies de yt-dlp (YTDLP_COOKIES_TXT).";
+  }
   else if (/no instalado|ENOENT/i.test(t)) {
     const { instalando, resultado } = estadoInstalacionHerramientas();
     if (instalando) pista = " yt-dlp se está instalando ahora mismo: intenta de nuevo en un minuto.";
