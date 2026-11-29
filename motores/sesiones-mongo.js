@@ -211,6 +211,94 @@ async function escribirAtomico(archivo, texto, sincronizar = true) {
   await fs.promises.rename(temporal, archivo);
 }
 
+// ───────────── Espejo de la sesión principal en MongoDB ─────────────
+// En hostings con disco temporal (Render, etc.) auth_info se pierde en cada redespliegue y el bot pedía vincular de nuevo.
+// Cada archivo de auth_info se copia también a MongoDB (colección auth_principal) y, si al arrancar no hay sesión en disco,
+// se restaura desde ahí. Si MongoDB no está disponible, todo sigue funcionando solo con el disco como antes.
+const COLECCION_PRINCIPAL = "auth_principal";
+const ESPEJO_ACTIVO = process.env.ESPEJO_SESION_MONGO !== "0";
+
+async function esperarBase(maxMs) {
+  const limite = Date.now() + maxMs;
+  while (Date.now() < limite) {
+    const base = obtenerBase();
+    if (base) return base;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return obtenerBase();
+}
+
+async function restaurarDesdeMongo(dir) {
+  const base = await esperarBase(30000);
+  if (!base) { console.log("⚠️ MongoDB no respondió a tiempo: no se pudo restaurar la sesión guardada."); return 0; }
+  const docs = await base.collection(COLECCION_PRINCIPAL).find({}).toArray();
+  let n = 0;
+  for (const d of docs) {
+    if (!d._id || typeof d.v !== "string") continue;
+    await fs.promises.writeFile(path.join(dir, d._id), d.v);
+    n++;
+  }
+  return n;
+}
+
+function crearEspejo(dir) {
+  const pendientes = new Map();
+  let temporizador = null;
+  let volcando = Promise.resolve();
+
+  const volcar = () => {
+    if (!pendientes.size) return volcando;
+    const base = obtenerBase();
+    if (!base) return volcando;   // se reintenta en el siguiente guardado
+    const lote = [...pendientes];
+    pendientes.clear();
+    const col = base.collection(COLECCION_PRINCIPAL);
+    const ops = lote.map(([_id, v]) =>
+      v === null ? { deleteOne: { filter: { _id } } } : { updateOne: { filter: { _id }, update: { $set: { v, actualizado: Date.now() } }, upsert: true } }
+    );
+    const mio = volcando.catch(() => {}).then(async () => {
+      for (let i = 0; i < ops.length; i += 500) await col.bulkWrite(ops.slice(i, i + 500), { ordered: false });
+    });
+    volcando = mio.catch((e) => {
+      for (const [_id, v] of lote) if (!pendientes.has(_id)) pendientes.set(_id, v);
+      console.log(`[sesion] no se pudo copiar la sesión a MongoDB (se reintenta): ${e.message}`);
+    });
+    return volcando;
+  };
+
+  const encolar = (nombre, texto) => {
+    if (!ESPEJO_ACTIVO) return;
+    pendientes.set(nombre, texto);
+    if (!temporizador) {
+      temporizador = setTimeout(() => { temporizador = null; volcar(); }, 1500);
+      temporizador.unref?.();
+    }
+  };
+
+  const vaciar = async () => {
+    if (temporizador) { clearTimeout(temporizador); temporizador = null; }
+    await volcar();
+    await volcando;
+  };
+
+  // Primera vez con sesión en disco pero nada en MongoDB: se sube todo una vez (en segundo plano).
+  const sembrar = async () => {
+    if (!ESPEJO_ACTIVO) return;
+    const base = await esperarBase(60000);
+    if (!base) return;
+    const col = base.collection(COLECCION_PRINCIPAL);
+    if (await col.findOne({ _id: "creds.json" }, { projection: { _id: 1 } })) return;
+    for (const nombre of await fs.promises.readdir(dir).catch(() => [])) {
+      if (nombre.endsWith(".tmp")) continue;
+      try { pendientes.set(nombre, await fs.promises.readFile(path.join(dir, nombre), "utf8")); } catch {}
+    }
+    await volcar();
+    console.log("☁️ Sesión principal copiada a MongoDB: ya no hará falta vincular de nuevo tras un redespliegue.");
+  };
+
+  return { encolar, vaciar, sembrar };
+}
+
 export async function sesionPrincipal(carpeta, logger) {
   const dir = path.resolve(carpeta);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -233,6 +321,19 @@ export async function sesionPrincipal(carpeta, logger) {
 
   const archivoCreds = ruta("creds.json");
   const archivoCopia = ruta("creds.json.bak");
+  const espejo = crearEspejo(dir);
+  vaciadores.set("principal", espejo.vaciar);   // se vacía al apagar/reiniciar (ver vaciarSesionesSubs)
+
+  if (ESPEJO_ACTIVO && !fs.existsSync(archivoCreds) && !fs.existsSync(archivoCopia)) {
+    try {
+      const n = await restaurarDesdeMongo(dir);
+      if (n) console.log(`☁️ Sesión principal restaurada desde MongoDB (${n} archivos): no hace falta vincular de nuevo.`);
+    } catch (e) {
+      console.log(`⚠️ No se pudo restaurar la sesión desde MongoDB: ${e.message}`);
+    }
+  }
+  espejo.sembrar().catch((e) => console.log(`[sesion] no se pudo sembrar el espejo: ${e.message}`));
+
   let creds = await leer(archivoCreds, false);
   if (!creds) {
     creds = await leer(archivoCopia, false);
@@ -251,7 +352,9 @@ export async function sesionPrincipal(carpeta, logger) {
           await escribirAtomico(archivoCopia, actual);
         } catch {}
       }
-      await escribirAtomico(archivoCreds, JSON.stringify(creds, baileys.BufferJSON.replacer));
+      const texto = JSON.stringify(creds, baileys.BufferJSON.replacer);
+      await escribirAtomico(archivoCreds, texto);
+      espejo.encolar(path.basename(archivoCreds), texto);
     });
 
   const almacen = {
@@ -275,7 +378,16 @@ export async function sesionPrincipal(carpeta, logger) {
           const archivo = ruta(`${tipo}-${id}.json`);
           const valor = datos[tipo][id];
           tareas.push(
-            enFila(archivo, () => (valor ? escribirAtomico(archivo, JSON.stringify(valor, baileys.BufferJSON.replacer), false) : fs.promises.unlink(archivo).catch(() => {})))
+            enFila(archivo, async () => {
+              if (valor) {
+                const texto = JSON.stringify(valor, baileys.BufferJSON.replacer);
+                await escribirAtomico(archivo, texto, false);
+                espejo.encolar(path.basename(archivo), texto);
+              } else {
+                await fs.promises.unlink(archivo).catch(() => {});
+                espejo.encolar(path.basename(archivo), null);
+              }
+            })
           );
         }
       }
@@ -296,6 +408,11 @@ export async function limpiarSesionesLocales(carpeta) {
       await fs.promises.unlink(path.join(dir, nombre)).then(() => borrados++).catch(() => {});
     }
   }
+  // También en el espejo de MongoDB, para que una restauración no traiga de vuelta las sesiones dañadas.
+  try {
+    const base = obtenerBase();
+    if (base) await base.collection(COLECCION_PRINCIPAL).deleteMany({ _id: { $regex: "^(session|sender-key|sender-key-memory)-.*\\.json$" } });
+  } catch {}
   return borrados;
 }
 
