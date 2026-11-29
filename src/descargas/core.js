@@ -64,6 +64,9 @@ const resumenError = (e) => {
 // Mensaje claro para el usuario (en vez de "Request failed with status code 408").
 export function errorAmigable(e) {
   const estado = estadoHttp(e);
+  // Este mensaje ya es claro: antes caía en la regla de "no respond" y se mostraba como un falso "408" aunque el motivo real era otro
+  // (todos los proveedores de descarga fallaron). Ahora se deja tal cual.
+  if (/^Los servicios de descarga no respondieron/.test(String(e?.message))) return e;
   if (estado === 408 || /timeout|timed out|sin datos|no respond/i.test(String(e?.message))) {
     return new Error("El servidor tardó demasiado en responder (408). Intenta de nuevo en unos segundos.");
   }
