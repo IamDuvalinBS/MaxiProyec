@@ -67,6 +67,12 @@ function instalarLocal(origen, comando) {
   fs.chmodSync(envoltura, 0o755);
 }
 
+// Borra la copia local de una herramienta (para que el PATH vuelva a la del sistema o a la de pip).
+function quitarLocal(comando) {
+  try { fs.rmSync(path.join(BIN, comando + (esWin ? ".exe" : "")), { force: true }); } catch {}
+  try { fs.rmSync(path.join(REAL, comando + (esWin ? ".exe" : "")), { force: true }); } catch {}
+}
+
 async function instalarYtdlpLocal() {
   const nombre = nombreYtdlp();
   const temporal = path.join(os.tmpdir(), `maxi-${nombre}`);
@@ -114,15 +120,18 @@ async function asegurar() {
     if (!tieneYtdlp) {
       try {
         await instalarYtdlpLocal();
-        console.log("[setup] yt-dlp instalado en ./bin");
+        if (existe("yt-dlp")) console.log("[setup] yt-dlp instalado en ./bin");
+        else { quitarLocal("yt-dlp"); console.log("[setup] El binario de yt-dlp no corre en este sistema; se prueba con pip…"); }
       } catch (e) {
         console.log(`[setup] No se pudo bajar el binario de yt-dlp (${e.message}); se prueba con pip…`);
       }
     }
     if (!tieneFfmpeg) {
       try {
-        if (instalarFfmpegLocal()) console.log("[setup] ffmpeg instalado en ./bin");
-        else console.log("[setup] ffmpeg-static no está instalado (npm install lo trae). Si no, instala ffmpeg del sistema o define FFMPEG_PATH.");
+        if (instalarFfmpegLocal()) {
+          if (existe("ffmpeg", ["-version"])) console.log("[setup] ffmpeg instalado en ./bin");
+          else { quitarLocal("ffmpeg"); console.log("[setup] El ffmpeg descargado no corre en este sistema; se descarta."); }
+        } else console.log("[setup] ffmpeg-static no está instalado (npm install lo trae). Si no, instala ffmpeg del sistema o define FFMPEG_PATH.");
       } catch (e) { console.log(`[setup] No se pudo preparar ffmpeg: ${e.message}`); }
     }
   }
