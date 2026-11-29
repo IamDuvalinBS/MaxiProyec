@@ -663,6 +663,17 @@ async function descargarPorApisExternas(link, tipo) {
 // si todo falló se muestra un motivo claro. Los motivos útiles (video muy largo) se dejan tal cual.
 const MENSAJE_SIN_SERVICIO = "Los servicios de descarga no respondieron en este momento. Intenta de nuevo en unos minutos.";
 
+// Si todo falló, se añade una pista corta con la causa más probable según lo que dijo yt-dlp (el primer motor). Mismo mensaje de siempre
+// si no hay pista; el prefijo no cambia (core.js lo reconoce para no mostrarlo como un falso 408).
+function mensajeSinServicio(motivoYtdlp = "") {
+  const t = String(motivoYtdlp);
+  let pista = "";
+  if (/sign in to confirm|not a bot|cookies/i.test(t)) pista = " YouTube pidió verificación anti-bot a este servidor: configura cookies de yt-dlp (YTDLP_COOKIES_TXT).";
+  else if (/no instalado|ENOENT/i.test(t)) pista = " yt-dlp no está instalado en este servidor.";
+  else if (/requested format is not available/i.test(t)) pista = " YouTube no entregó formatos para ese video (actualiza yt-dlp).";
+  return new Error(MENSAJE_SIN_SERVICIO + pista);
+}
+
 // Si un proveedor se cuelga, se pasa al siguiente en vez de quedarse esperando.
 const TIEMPO_MAX_PROVEEDOR_MS = 20000;
 function conTiempoLimite(promesa, ms) {
@@ -781,9 +792,11 @@ async function audioConYtdlp(link, meta) {
 
 // meta (opcional): { titulo, artista } para las etiquetas del mp3.
 export async function descargarAudioConProveedores(link, meta = {}) {
+  let motivoYtdlp = "";
   try {
     return await audioConYtdlp(link, meta);
   } catch (e) {
+    motivoYtdlp = String(e.message);
     if (!/no instalado/.test(e.message)) console.log(`[youtube] ${String(e.message).split("\n")[0]}`);
   }
 
@@ -821,7 +834,7 @@ export async function descargarAudioConProveedores(link, meta = {}) {
   const viaApi = await descargarPorApisExternas(link, "audio");
   if (viaApi) return asegurarAudioCompatibleWhatsApp(viaApi, meta);
 
-  throw new Error(MENSAJE_SIN_SERVICIO);
+  throw mensajeSinServicio(motivoYtdlp);
 }
 
 // Devuelve { ruta, nombre, pesoMB } con el video en disco (quien lo reciba debe borrar `ruta`) o, solo en el motor local de 360p
@@ -834,10 +847,12 @@ export async function descargarVideoConProveedores(link) {
   const duracionSeg = info?.duracionSeg || 0;
   const largo = duracionSeg > MIN_NORMAL * 60;
 
+  let motivoYtdlp = "";
   try {
     return await videoConYtdlp(link, largo, duracionSeg);
   } catch (e) {
     if (/dura mas de/i.test(e.message)) throw e;
+    motivoYtdlp = String(e.message);
     if (!/no instalado/.test(e.message)) console.log(`[youtube] ${String(e.message).split("\n")[0]}`);
   }
 
@@ -890,6 +905,6 @@ export async function descargarVideoConProveedores(link) {
   const viaApi = await descargarPorApisExternas(link, "video");
   if (viaApi) return { ruta: viaApi, nombre: `youtube-${idVideo}.mp4`, pesoMB: fs.statSync(viaApi).size / (1024 * 1024) };
 
-  throw new Error(MENSAJE_SIN_SERVICIO);
+  throw mensajeSinServicio(motivoYtdlp);
 }
 
