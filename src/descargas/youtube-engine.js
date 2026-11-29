@@ -9,7 +9,7 @@ import http from "http";
 import https from "https";
 import { Transform } from "stream";
 import { pipeline } from "stream/promises";
-import { instalarHerramientasEnSegundoPlano } from "../../motores/entorno.js";
+import { instalarHerramientasEnSegundoPlano, estadoInstalacionHerramientas } from "../../motores/entorno.js";
 import { descargarBuffer, asegurarVideoCompatibleWhatsApp, asegurarAudioCompatibleWhatsApp, combinarVideoAudioWhatsApp, unirVideoAudioSinReconvertir, descargarATemporal as descargarATemporalSimple, reintentar, errorAmigable, AGENTES, LIMITE_VIDEO_WHATSAPP_MB } from "./core.js";
 
 // Hasta MIN_NORMAL minutos el video se maneja como siempre (video normal, o documento si pesa mucho).
@@ -670,7 +670,12 @@ function mensajeSinServicio(motivoYtdlp = "") {
   const t = String(motivoYtdlp);
   let pista = "";
   if (/sign in to confirm|not a bot|cookies/i.test(t)) pista = " YouTube pidió verificación anti-bot a este servidor: configura cookies de yt-dlp (YTDLP_COOKIES_TXT).";
-  else if (/no instalado|ENOENT/i.test(t)) pista = " yt-dlp no está instalado en este servidor.";
+  else if (/no instalado|ENOENT/i.test(t)) {
+    const { instalando, resultado } = estadoInstalacionHerramientas();
+    if (instalando) pista = " yt-dlp se está instalando ahora mismo: intenta de nuevo en un minuto.";
+    else if (/yt-dlp:\s*OK/i.test(resultado)) pista = " yt-dlp ya quedó instalado: intenta de nuevo.";
+    else pista = " yt-dlp no está instalado en este servidor." + (resultado ? ` Último intento de instalación: ${resultado}` : "");
+  }
   else if (/requested format is not available/i.test(t)) pista = " YouTube no entregó formatos para ese video (actualiza yt-dlp).";
   return new Error(MENSAJE_SIN_SERVICIO + pista);
 }
@@ -729,6 +734,9 @@ async function hayYtdlp() {
   }
   return ytdlpDisponible;
 }
+
+// Al arrancar se revisa una vez (con 20 s de calma para no competir con el inicio del bot): si falta, empieza la instalación sin esperar al primer pedido.
+setTimeout(() => { hayYtdlp().catch(() => {}); }, 20000).unref();
 
 function limpiarArchivosYtdlp(base) {
   try {
