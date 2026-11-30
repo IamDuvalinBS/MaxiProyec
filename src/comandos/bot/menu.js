@@ -5,6 +5,7 @@ import { formatUptime, commandRegistry } from "../../../core.js";
 import { ajusteBot, fotoBot } from "../../../motores/ajustes-bot.js";
 import crypto from "crypto";
 import { etiquetaDe, resumirDesc } from "../../nucleo/menu-texto.js";
+import { botonesDelMenu, parametrosDelDesplegable, NODO_BIZ } from "../../nucleo/botones-menu.js";
 
 // "categorias" son los nombres reales que usan los archivos de comandos (no se tocan).
 // "titulo" es lo único que se muestra en el menú. El orden de esta lista es el orden del menú.
@@ -275,46 +276,6 @@ function contextoDelMenu(mentions, imagen) {
     };
   }
   return contexto;
-}
-
-const LINK_COMUNIDAD = "https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG";
-const BOTONES_FUERA_DEL_DESPLEGABLE = 1;
-const NODO_BIZ = {
-  tag: "biz",
-  attrs: {},
-  content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }]
-};
-
-const normalizarUrl = (url) => {
-  const limpio = String(url || "").trim();
-  if (!limpio) return "";
-  return /^https?:\/\//i.test(limpio) ? limpio : `https://${limpio.replace(/^\/+/, "")}`;
-};
-
-const urlBtn = (texto, url) => ({ name: "cta_url", buttonParamsJson: JSON.stringify({ display_text: texto, url, merchant_url: url }) });
-
-function botonesDelMenu() {
-  const enlaces = [
-    ["📢 CANAL OFICIAL", ajusteBot("channelLink")],
-    ["🧸 Comunidad", LINK_COMUNIDAD],
-    ["🌺 Grupo oficial", ajusteBot("groupLink")],
-    ["⚙️ Nuestra página", ajusteBot("webLink")]
-  ]
-    .map(([texto, url]) => [texto, normalizarUrl(url)])
-    .filter(([, url]) => url);
-  return enlaces.map(([texto, url]) => urlBtn(texto, url));
-}
-
-function parametrosDelDesplegable(botones) {
-  if (botones.length <= BOTONES_FUERA_DEL_DESPLEGABLE + 1) return "";
-  return JSON.stringify({
-    bottom_sheet: {
-      in_thread_buttons_limit: BOTONES_FUERA_DEL_DESPLEGABLE + 1,
-      divider_indices: [...botones.keys()].slice(BOTONES_FUERA_DEL_DESPLEGABLE).concat(999),
-      list_title: "Redes oficiales",
-      button_title: "🔗 Nuestras redes"
-    }
-  });
 }
 
 async function enviarMenuConDesplegable({ sock, from, msg, texto, footer, foto, mentions }) {
