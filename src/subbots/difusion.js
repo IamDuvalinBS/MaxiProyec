@@ -1,5 +1,6 @@
 import { socketsSubbots, estadoSubbots } from "./gestor.js";
 import { delayAleatorio } from "../../motores/antiban.js";
+import { enviarTextoConBotonesDelMenu } from "../nucleo/botones-menu.js";
 
 // Pausa entre grupo y grupo de CADA subbot (cada número es una cuenta distinta, así que ellos sí van en paralelo).
 // Mandar a muchos grupos seguidos es lo que más suele terminar en baneo, por eso es lenta a propósito.
@@ -43,7 +44,9 @@ async function difundirDesde({ numero, sock }, texto, visible, estado) {
       cuerpo = `${texto}\n\n${lista}`;
     }
     try {
-      await sock.sendMessage(g.id, { text: cuerpo, mentions: menciones });
+      // Mismos botones que el menú (con los enlaces de ese subbot); si no se pueden, va como texto normal.
+      const conBotones = await enviarTextoConBotonesDelMenu({ sock, from: g.id, texto: cuerpo, mentions: menciones, botId: numero });
+      if (!conBotones) await sock.sendMessage(g.id, { text: cuerpo, mentions: menciones });
       estado.enviados++;
     } catch (e) {
       estado.fallidos++;
