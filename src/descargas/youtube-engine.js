@@ -623,8 +623,10 @@ const PROVEEDORES_VIDEO = [
 // Se usan solo cuando yt-dlp, el motor local y Vreden fallaron. Cada plantilla lleva {url}. Se pueden cambiar o ampliar sin tocar
 // el código con las variables YT_API_AUDIO y YT_API_VIDEO (plantillas separadas por coma).
 // OJO: estas direcciones no se pudieron comprobar al escribir esto; si una no existe o cambia, simplemente falla y se salta.
-const APIS_AUDIO = (process.env.YT_API_AUDIO || "https://api.delirius.store/download/ytmp3?url={url},https://api-faa.my.id/faa/ytmp3?url={url}").split(",").map((x) => x.trim()).filter(Boolean);
-const APIS_VIDEO = (process.env.YT_API_VIDEO || "https://api.delirius.store/download/ytmp4?url={url},https://api-faa.my.id/faa/ytmp4?url={url}").split(",").map((x) => x.trim()).filter(Boolean);
+// En los logs de Render delirius.store ya no existe (ENOTFOUND) y api-faa responde 403; se dejan por si en otro hosting sí sirven y se
+// añadió yt2mp3converter.net (GET sin clave, devuelve {"download": "..."}). Para cambiar la lista sin tocar código: YT_API_AUDIO / YT_API_VIDEO.
+const APIS_AUDIO = (process.env.YT_API_AUDIO || "https://api.delirius.store/download/ytmp3?url={url},https://api-faa.my.id/faa/ytmp3?url={url},https://www.yt2mp3converter.net/apis/fetch.php?url={url}&format=mp3").split(",").map((x) => x.trim()).filter(Boolean);
+const APIS_VIDEO = (process.env.YT_API_VIDEO || "https://api.delirius.store/download/ytmp4?url={url},https://api-faa.my.id/faa/ytmp4?url={url},https://www.yt2mp3converter.net/apis/fetch.php?url={url}&format=videos").split(",").map((x) => x.trim()).filter(Boolean);
 const PRIORIDAD_CLAVES = ["download", "downloadUrl", "download_url", "dl", "url", "link", "mp3", "mp4", "audio", "video", "media"];
 
 function enlacesDeRespuesta(nodo, salida = [], profundidad = 0) {
