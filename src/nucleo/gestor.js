@@ -1,5 +1,6 @@
 import pino from "pino";
 import * as baileys from "@fer2809fl/baileys";
+import { obtenerVersionWA } from "../../motores/version-wa.js";
 import {
   sesionesDisponibles,
   cargarEstadoSub,
@@ -132,7 +133,7 @@ function dormir(ms) {
 async function obtenerVersion() {
   if (!versionWA) {
     try {
-      versionWA = (await baileys.fetchLatestBaileysVersion()).version;
+      versionWA = await obtenerVersionWA();
     } catch {
       return undefined;   // sin internet un momento: Baileys usa su versión integrada y no se queda sin reconectar
     }
