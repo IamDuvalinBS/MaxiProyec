@@ -1,4 +1,5 @@
 import { nombreEntorno, numeroDeVinculacion } from "./motores/entorno.js";
+import { obtenerVersionWA } from "./motores/version-wa.js";
 import {
   makeWASocket,
   DisconnectReason,
@@ -576,7 +577,7 @@ async function startBot() {
 
   cargarGruposMongo();   // en segundo plano: no retrasa el arranque (el archivo local ya cubre los primeros segundos)
   const { state, saveCreds } = await sesionPrincipal("auth_info", pino({ level: "silent" }));
-  const { version } = await fetchLatestBaileysVersion();
+  const version = await obtenerVersionWA();   // versión real de WhatsApp Web (evita el error 405 por versión vieja)
 
   const sock = makeWASocket({
     auth: state,
